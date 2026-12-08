@@ -19,12 +19,12 @@ const config: Config = {
         ink:      "#1A120B"
       },
       fontFamily: {
-        display: ["Georgia", "Cambria", "Times New Roman", "serif"],
-        sans:    ["-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "Helvetica Neue", "Arial", "sans-serif"]
+        display: ["var(--font-display)", "Georgia", "Cambria", "Times New Roman", "serif"],
+        sans:    ["var(--font-sans)", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "Helvetica Neue", "Arial", "sans-serif"]
       },
       borderRadius: { lg: "0.5rem", md: "0.25rem", sm: "0.125rem" },
       letterSpacing: { editorial: "0.02em", wide: "0.08em" },
-      aspectRatio: { editorial: "4 / 5" }
+      aspectRatio: { editorial: "4 / 5", portrait: "3 / 4" }
     }
   },
   plugins: []

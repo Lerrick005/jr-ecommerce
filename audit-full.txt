@@ -1,0 +1,962 @@
+﻿
+===== src\lib\money.ts =====
+
+/**
+ * Money helpers. All money in DB is integer CENTS. Display format "KSh 3,500".
+ */
+export function formatKes(cents: number): string {
+  const shillings = Math.round(cents / 100);
+  return `KSh ${shillings.toLocaleString("en-KE")}`;
+}
+
+export function discountPercent(priceCents: number, compareAtCents: number | null | undefined): number | null {
+  if (!compareAtCents || compareAtCents <= priceCents) return null;
+  return Math.round(((compareAtCents - priceCents) / compareAtCents) * 100);
+}
+
+export type Totals = {
+  subtotalCents: number;
+  deliveryFeeCents: number;
+  discountCents: number;
+  vatCents: number;
+  totalCents: number;
+};
+
+/**
+ * Compute order totals. Prices are treated as VAT-inclusive by default
+ * (config.pricesIncludeVat), so VAT is extracted, not added.
+ */
+export function computeTotals(args: {
+  subtotalCents: number;
+  deliveryFeeCents: number;
+  discountCents?: number;
+  vatPercent: number;
+  pricesIncludeVat: boolean;
+}): Totals {
+  const discountCents = Math.max(0, args.discountCents ?? 0);
+  const netSubtotal = Math.max(0, args.subtotalCents - discountCents);
+  const deliveryFeeCents = Math.max(0, args.deliveryFeeCents);
+
+  let vatCents = 0;
+  let totalCents = 0;
+
+  if (args.pricesIncludeVat) {
+    // VAT portion of (netSubtotal + delivery)
+    const gross = netSubtotal + deliveryFeeCents;
+    vatCents = Math.round((gross * args.vatPercent) / (100 + args.vatPercent));
+    totalCents = gross;
+  } else {
+    vatCents = Math.round(((netSubtotal + deliveryFeeCents) * args.vatPercent) / 100);
+    totalCents = netSubtotal + deliveryFeeCents + vatCents;
+  }
+
+  return {
+    subtotalCents: args.subtotalCents,
+    deliveryFeeCents,
+    discountCents,
+    vatCents,
+    totalCents
+  };
+}
+
+===== src\server\services\stock.service.ts =====
+
+import { prisma } from "@/lib/db";
+
+/**
+ * Reserve stock for a set of items. Uses UPDATE ... WHERE stock >= qty
+ * so two buyers cannot reserve the last unit simultaneously.
+ * Returns { ok: true } or { ok: false, failedVariantId }.
+ */
+export async function reserveStock(
+  items: Array<{ variantId: string; quantity: number }>
+): Promise<{ ok: true } | { ok: false; failedVariantId: string }> {
+  return prisma.$transaction(async (tx) => {
+    for (const item of items) {
+      // Lock the row and read current stock inside the tx
+      const rows = await tx.$queryRaw<Array<{ id: string; stock: number; reserved: number }>>`
+        SELECT id, stock, reserved FROM "ProductVariant" WHERE id = ${item.variantId} FOR UPDATE
+      `;
+      const row = rows[0];
+      if (!row) return { ok: false as const, failedVariantId: item.variantId };
+      const available = row.stock - row.reserved;
+      if (available < item.quantity) {
+        return { ok: false as const, failedVariantId: item.variantId };
+      }
+      await tx.productVariant.update({
+        where: { id: item.variantId },
+        data: { reserved: { increment: item.quantity } }
+      });
+    }
+    return { ok: true as const };
+  });
+}
+
+/** Called from M-Pesa success callback: convert reserved -> decrement stock. */
+export async function commitReservedStock(
+  items: Array<{ variantId: string; quantity: number }>
+): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    for (const item of items) {
+      await tx.productVariant.update({
+        where: { id: item.variantId },
+        data: {
+          stock: { decrement: item.quantity },
+          reserved: { decrement: item.quantity }
+        }
+      });
+    }
+  });
+}
+
+/** Release reserved stock back to available (on failure/timeout). */
+export async function releaseReservedStock(
+  items: Array<{ variantId: string; quantity: number }>
+): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    for (const item of items) {
+      await tx.productVariant.update({
+        where: { id: item.variantId },
+        data: { reserved: { decrement: item.quantity } }
+      });
+    }
+  });
+}
+
+===== src\lib\auth.ts =====
+
+import NextAuth from "next-auth";
+import Google from "next-auth/providers/google";
+import Credentials from "next-auth/providers/credentials";
+import { PrismaAdapter } from "@auth/prisma-adapter";
+import { prisma } from "@/lib/db";
+import { authConfig } from "@/lib/auth.config";
+import { loginSchema } from "@/validators/auth.schema";
+import argon2 from "argon2";
+
+/**
+ * Full NextAuth server instance.
+ * Credentials (email + password) + Google OAuth, sharing the same User model.
+ * Google is only registered if GOOGLE_CLIENT_ID is present.
+ */
+const providers = [];
+
+if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+  providers.push(
+    Google({
+      clientId: process.env.GOOGLE_CLIENT_ID,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+      allowDangerousEmailAccountLinking: false
+    })
+  );
+}
+
+providers.push(
+  Credentials({
+    name: "Email and Password",
+    credentials: {
+      email: { label: "Email", type: "email" },
+      password: { label: "Password", type: "password" }
+    },
+    async authorize(raw) {
+      const parsed = loginSchema.safeParse(raw);
+      if (!parsed.success) return null;
+      const { email, password } = parsed.data;
+
+      const user = await prisma.user.findUnique({ where: { email } });
+      if (!user || !user.passwordHash || user.disabled || user.deletedAt) return null;
+
+      const ok = await argon2.verify(user.passwordHash, password);
+      if (!ok) return null;
+
+      return {
+        id: user.id,
+        email: user.email,
+        name: user.name ?? null,
+        image: user.image ?? null,
+        role: user.role
+      };
+    }
+  })
+);
+
+export const { handlers, auth, signIn, signOut } = NextAuth({
+  ...authConfig,
+  adapter: PrismaAdapter(prisma),
+  providers,
+  events: {
+    async linkAccount({ user }) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { emailVerified: new Date() }
+      });
+    }
+  }
+});
+
+===== src\lib\auth.config.ts =====
+
+import type { NextAuthConfig } from "next-auth";
+
+export const authConfig = {
+  pages: {
+    signIn: "/login",
+    error: "/login"
+  },
+  session: { strategy: "jwt" },
+  callbacks: {
+    async jwt({ token, user }) {
+      if (user) {
+        token.id = user.id;
+        token.role = (user as { role?: string }).role ?? "CUSTOMER";
+      }
+      return token;
+    },
+    async session({ session, token }) {
+      if (session.user) {
+        (session.user as { id?: string }).id = token.id as string;
+        (session.user as { role?: string }).role = token.role as string;
+      }
+      return session;
+    }
+  },
+  providers: []
+} satisfies NextAuthConfig;
+
+===== src\lib\cart-token.ts =====
+
+import { cookies } from "next/headers";
+
+const COOKIE_NAME = "cart_token";
+const MAX_AGE = 60 * 60 * 24 * 30;
+
+export async function readCartToken(): Promise<string | null> {
+  const jar = await cookies();
+  return jar.get(COOKIE_NAME)?.value ?? null;
+}
+
+export async function issueCartToken(): Promise<string> {
+  const token =
+    crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "");
+  const jar = await cookies();
+  jar.set(COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: MAX_AGE
+  });
+  return token;
+}
+
+===== src\server\repositories\cart.repo.ts =====
+
+import { prisma } from "@/lib/db";
+
+const cartInclude = {
+  items: {
+    orderBy: { addedAt: "asc" as const },
+    include: {
+      product: {
+        select: {
+          id: true,
+          slug: true,
+          name: true,
+          basePriceCents: true,
+          category: { select: { slug: true } }
+        }
+      },
+      variant: {
+        select: { id: true, sku: true, size: true, colour: true, stock: true, priceCents: true }
+      }
+    }
+  }
+};
+
+export async function getCartByUser(userId: string) {
+  return prisma.cart.findFirst({ where: { userId }, include: cartInclude });
+}
+
+export async function getCartByGuestToken(token: string) {
+  return prisma.cart.findUnique({ where: { guestToken: token }, include: cartInclude });
+}
+
+export async function getOrCreateCartByUser(userId: string) {
+  const existing = await getCartByUser(userId);
+  if (existing) return existing;
+  return prisma.cart.create({ data: { userId }, include: cartInclude });
+}
+
+export async function getOrCreateCartByGuest(token: string) {
+  const existing = await getCartByGuestToken(token);
+  if (existing) return existing;
+  return prisma.cart.create({ data: { guestToken: token }, include: cartInclude });
+}
+
+export async function mergeGuestCartIntoUser(guestToken: string, userId: string) {
+  const guestCart = await getCartByGuestToken(guestToken);
+  if (!guestCart || guestCart.items.length === 0) {
+    if (guestCart) await prisma.cart.delete({ where: { id: guestCart.id } }).catch(() => undefined);
+    return;
+  }
+  const userCart = await getOrCreateCartByUser(userId);
+
+  await prisma.$transaction(async (tx) => {
+    for (const item of guestCart.items) {
+      const existing = await tx.cartItem.findUnique({
+        where: { cartId_variantId: { cartId: userCart.id, variantId: item.variantId } }
+      });
+      if (existing) {
+        await tx.cartItem.update({
+          where: { id: existing.id },
+          data: { quantity: existing.quantity + item.quantity }
+        });
+      } else {
+        await tx.cartItem.create({
+          data: {
+            cartId: userCart.id,
+            productId: item.productId,
+            variantId: item.variantId,
+            quantity: item.quantity
+          }
+        });
+      }
+    }
+    await tx.cart.delete({ where: { id: guestCart.id } });
+  });
+}
+
+===== src\lib\mpesa.ts =====
+
+/**
+ * M-Pesa Daraja client. If MPESA_CONSUMER_KEY is empty, runs in MOCK mode â€"
+ * the initiate endpoint will simulate a successful callback after 2s.
+ */
+
+export type StkPushResult =
+  | { ok: true; mode: "live"; checkoutRequestId: string; merchantRequestId: string; customerMessage: string }
+  | { ok: true; mode: "mock"; checkoutRequestId: string; merchantRequestId: string; customerMessage: string }
+  | { ok: false; error: string };
+
+export function isMpesaConfigured(): boolean {
+  return !!(process.env.MPESA_CONSUMER_KEY && process.env.MPESA_CONSUMER_SECRET && process.env.MPESA_SHORTCODE && process.env.MPESA_PASSKEY);
+}
+
+function darajaBase(): string {
+  return process.env.MPESA_ENV === "production"
+    ? "https://api.safaricom.co.ke"
+    : "https://sandbox.safaricom.co.ke";
+}
+
+async function getAccessToken(): Promise<string | null> {
+  const key = process.env.MPESA_CONSUMER_KEY!;
+  const secret = process.env.MPESA_CONSUMER_SECRET!;
+  const auth = Buffer.from(`${key}:${secret}`).toString("base64");
+  const res = await fetch(`${darajaBase()}/oauth/v1/generate?grant_type=client_credentials`, {
+    headers: { Authorization: `Basic ${auth}` }
+  });
+  if (!res.ok) return null;
+  const json = await res.json();
+  return json?.access_token ?? null;
+}
+
+function stkTimestamp(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+export async function initiateStkPush(args: {
+  phoneE164: string;
+  amountCents: number;
+  accountReference: string;
+  description: string;
+}): Promise<StkPushResult> {
+  if (!isMpesaConfigured()) {
+    // Mock mode
+    const checkoutRequestId = `MOCK-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    return {
+      ok: true,
+      mode: "mock",
+      checkoutRequestId,
+      merchantRequestId: "MOCK-MERCHANT",
+      customerMessage: "Mock payment prompt sent to your phone"
+    };
+  }
+
+  const token = await getAccessToken();
+  if (!token) return { ok: false, error: "Failed to authenticate with Daraja" };
+
+  const shortcode = process.env.MPESA_SHORTCODE!;
+  const passkey = process.env.MPESA_PASSKEY!;
+  const timestamp = stkTimestamp();
+  const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString("base64");
+
+  const body = {
+    BusinessShortCode: shortcode,
+    Password: password,
+    Timestamp: timestamp,
+    TransactionType: "CustomerPayBillOnline",
+    Amount: Math.max(1, Math.round(args.amountCents / 100)),
+    PartyA: args.phoneE164.replace("+", ""),
+    PartyB: shortcode,
+    PhoneNumber: args.phoneE164.replace("+", ""),
+    CallBackURL: process.env.MPESA_CALLBACK_URL!,
+    AccountReference: args.accountReference.slice(0, 12),
+    TransactionDesc: args.description.slice(0, 13)
+  };
+
+  const res = await fetch(`${darajaBase()}/mpesa/stkpush/v1/processrequest`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json?.CheckoutRequestID) {
+    return { ok: false, error: json?.errorMessage ?? "STK push failed" };
+  }
+
+  return {
+    ok: true,
+    mode: "live",
+    checkoutRequestId: json.CheckoutRequestID,
+    merchantRequestId: json.MerchantRequestID,
+    customerMessage: json.CustomerMessage ?? "Prompt sent to your phone"
+  };
+}
+
+===== src\app\(storefront)\shop\[category]\page.tsx =====
+
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { listProducts, listCategories } from "@/server/repositories/product.repo";
+import { ProductCard } from "@/components/product/ProductCard";
+import type { ProductSort } from "@/lib/product";
+
+const SORTS: { value: ProductSort; label: string }[] = [
+  { value: "newest", label: "Newest" },
+  { value: "price-asc", label: "Price: low to high" },
+  { value: "price-desc", label: "Price: high to low" }
+];
+
+export default async function CategoryPage({
+  params,
+  searchParams
+}: {
+  params: Promise<{ category: string }>;
+  searchParams: Promise<{ sort?: string; q?: string; page?: string }>;
+}) {
+  const { category: categorySlug } = await params;
+  const sp = await searchParams;
+  const sort = (SORTS.find((s) => s.value === sp.sort)?.value ?? "newest") as ProductSort;
+  const page = sp.page ? Number(sp.page) : 1;
+
+  const categories = await listCategories();
+  const current = categories.find((c) => c.slug === categorySlug);
+  if (!current) notFound();
+
+  const result = await listProducts({ categorySlug, sort, page });
+  const totalPages = Math.max(1, Math.ceil(result.total / result.pageSize));
+
+  return (
+    <div className="bg-white min-h-screen pb-16">
+      
+      {/* CATEGORY BANNER */}
+      <div className="bg-[#F5EFE6] border-b border-line">
+        <div className="jr-container py-12 md:py-16 flex flex-col md:flex-row items-center justify-between gap-8">
+          <div className="max-w-xl text-center md:text-left">
+            <p className="text-[11px] uppercase tracking-widest text-gold font-semibold mb-2">The Collection</p>
+            <h1 className="jr-heading-xl text-espresso mb-4">{current.name}</h1>
+            <p className="text-sm text-muted mb-6">Discover our curated selection of premium {current.name.toLowerCase()}.</p>
+            <button className="jr-btn-primary">Shop the Collection</button>
+          </div>
+          <div className="w-full md:w-1/2 h-64 md:h-80 relative bg-white border border-line shadow-sm overflow-hidden rounded-sm">
+             {/* Placeholder image for the banner until real ones are uploaded */}
+            <img src={`/images/products/category-${current.slug}.svg`} alt={current.name} className="absolute inset-0 w-full h-full object-cover" />
+          </div>
+        </div>
+      </div>
+
+      <div className="jr-container mt-8">
+        
+        {/* FILTER & SORT BAR */}
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4 mb-6">
+          <div className="flex items-center gap-3">
+            <button className="flex items-center gap-2 border border-line px-4 py-2 text-xs font-semibold uppercase tracking-wide hover:border-espresso transition-colors">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+              Filters
+            </button>
+            <span className="text-xs text-muted hidden sm:inline">{result.total} products</span>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-espresso">Sort by:</span>
+              <form method="get" className="inline-block">
+                <select 
+                  name="sort" 
+                  defaultValue={sort}
+                  className="border border-line bg-white px-3 py-1.5 text-xs font-medium focus:border-gold focus:outline-none"
+                  onchange="this.form.submit()"
+                >
+                  {SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                </select>
+              </form>
+            </div>
+            
+            {/* View Toggle (Grid / List) - purely visual for now */}
+            <div className="hidden sm:flex border border-line">
+              <button className="p-2 bg-ivory text-espresso"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></button>
+              <button className="p-2 text-muted hover:text-espresso border-l border-line"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></button>
+            </div>
+          </div>
+        </div>
+
+        {/* PRODUCT GRID */}
+        {result.items.length === 0 ? (
+          <p className="mt-8 text-sm text-muted">No products in this category yet.</p>
+        ) : (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4">
+            {result.items.map((p) => (
+              <ProductCard key={p.id} product={p as any} />
+            ))}
+          </div>
+        )}
+
+        {/* PAGINATION */}
+        {totalPages > 1 && (
+          <nav className="mt-10 flex justify-center gap-2">
+            {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => {
+              const active = p === page;
+              const params = new URLSearchParams();
+              if (p !== 1) params.set("page", String(p));
+              if (sort !== "newest") params.set("sort", sort);
+              return (
+                <Link
+                  key={p}
+                  href={`/shop/${categorySlug}${params.toString() ? `?${params.toString()}` : ""}`}
+                  className={
+                    "flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold transition-colors " +
+                    (active ? "bg-gold text-white" : "bg-ivory text-espresso hover:bg-line")
+                  }
+                >
+                  {p}
+                </Link>
+              );
+            })}
+            {page < totalPages && (
+              <Link href={`/shop/${categorySlug}?page=${page + 1}`} className="flex h-8 w-8 items-center justify-center rounded-full bg-ivory text-espresso hover:bg-line">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="9 18 15 12 9 6"/></svg>
+              </Link>
+            )}
+          </nav>
+        )}
+      </div>
+
+      {/* BOTTOM TRUST BAR */}
+      <div className="jr-container mt-16">
+        <div className="border border-line bg-[#F7F7F7] rounded-lg p-6 flex flex-wrap justify-between items-center gap-6">
+          <div className="flex items-center gap-3">
+            <svg className="w-8 h-8 text-espresso" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
+            <div>
+              <p className="text-sm font-bold text-espresso">Fast Delivery</p>
+              <p className="text-xs text-muted">Across Kenya</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <svg className="w-8 h-8 text-espresso" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+            <div>
+              <p className="text-sm font-bold text-espresso">Secure Payments</p>
+              <p className="text-xs text-muted">M-Pesa & Card</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <svg className="w-8 h-8 text-espresso" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+            <div>
+              <p className="text-sm font-bold text-espresso">24/7 Support</p>
+              <p className="text-xs text-muted">We're here to help</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <svg className="w-8 h-8 text-espresso" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
+            <div>
+              <p className="text-sm font-bold text-espresso">Shop with Confidence</p>
+              <p className="text-xs text-muted">Easy Returns</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  );
+}
+
+===== src\app\admin\page.tsx =====
+
+import Link from "next/link";
+import { prisma } from "@/lib/db";
+import { formatKes } from "@/lib/money";
+import { AdminDashboardCharts } from "@/components/admin/AdminDashboardCharts";
+
+export default async function AdminDashboard() {
+  const [orderCount, productCount, customerCount, revenue, recentOrders] = await Promise.all([
+    prisma.order.count({ where: { status: { not: "FAILED" } } }),
+    prisma.product.count({ where: { deletedAt: null } }),
+    prisma.user.count({ where: { role: "CUSTOMER" } }),
+    prisma.order.aggregate({
+      where: { status: { in: ["PAID", "IN_PREPARATION", "SHIPPED", "DELIVERED"] } },
+      _sum: { totalCents: true }
+    }),
+    prisma.order.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 5,
+      select: { id: true, orderNumber: true, customerName: true, totalCents: true, status: true, createdAt: true }
+    })
+  ]);
+
+  const paidOrders = await prisma.order.findMany({
+    where: { status: { in: ["PAID", "IN_PREPARATION", "SHIPPED", "DELIVERED"] } },
+    select: { createdAt: true, totalCents: true }
+  });
+
+  const last7Days = [...Array(7)].map((_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - (6 - i));
+    return d.toISOString().split("T")[0];
+  });
+
+  const chartData = last7Days.map(date => {
+    const dayTotal = paidOrders
+      .filter(o => o.createdAt.toISOString().split("T")[0] === date)
+      .reduce((sum, o) => sum + o.totalCents, 0);
+    return { date: new Date(date).toLocaleDateString("en-KE", { weekday: "short" }), revenue: dayTotal / 100 };
+  });
+
+  const stats = [
+    { label: "Total Revenue", value: formatKes(revenue._sum.totalCents ?? 0), bg: "bg-green-50", text: "text-green-700" },
+    { label: "Total Orders", value: orderCount.toString(), bg: "bg-blue-50", text: "text-blue-700" },
+    { label: "Active Products", value: productCount.toString(), bg: "bg-orange-50", text: "text-orange-700" },
+    { label: "Customers", value: customerCount.toString(), bg: "bg-purple-50", text: "text-purple-700" }
+  ];
+
+  return (
+    <div className="max-w-6xl mx-auto space-y-8">
+      
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-display font-semibold text-espresso">Dashboard</h1>
+          <p className="text-sm text-muted mt-1">Here is what is happening in your store today.</p>
+        </div>
+        <div className="flex gap-2">
+          <Link href="/admin/products/new" className="bg-white border border-line text-espresso px-4 py-2 text-xs font-bold uppercase tracking-wide hover:border-espresso transition-colors rounded-sm shadow-sm">
+            + Add Product
+          </Link>
+          <Link href="/admin/orders" className="bg-espresso text-white px-4 py-2 text-xs font-bold uppercase tracking-wide hover:bg-gold transition-colors rounded-sm shadow-sm">
+            View Orders
+          </Link>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {stats.map((s) => (
+          <div key={s.label} className={"border border-line p-6 rounded-sm " + s.bg}>
+            <p className="text-[11px] uppercase tracking-widest text-muted font-semibold">{s.label}</p>
+            <p className={"mt-2 text-2xl font-bold " + s.text}>{s.value}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid lg:grid-cols-3 gap-6">
+        
+        <div className="lg:col-span-2 bg-white border border-line p-6 rounded-sm shadow-sm">
+          <div className="flex items-center justify-between mb-6">
+            <h2 className="text-sm font-bold uppercase tracking-widest text-espresso">Revenue (Last 7 Days)</h2>
+            <Link href="/admin/analytics" className="text-xs text-gold font-semibold hover:underline">Full Report</Link>
+          </div>
+          <AdminDashboardCharts data={chartData} />
+        </div>
+
+        <div className="bg-white border border-line p-6 rounded-sm shadow-sm">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-bold uppercase tracking-widest text-espresso">Recent Orders</h2>
+            <Link href="/admin/orders" className="text-xs text-gold font-semibold hover:underline">View All</Link>
+          </div>
+          
+          {recentOrders.length === 0 ? (
+            <p className="text-sm text-muted">No orders yet.</p>
+          ) : (
+            <div className="space-y-4">
+              {recentOrders.map((o) => (
+                <Link key={o.id} href={"/admin/orders/" + o.orderNumber} className="flex items-center justify-between border-b border-line pb-3 last:border-0 group">
+                  <div>
+                    <p className="text-sm font-semibold text-espresso group-hover:text-gold transition-colors">{o.customerName}</p>
+                    <p className="text-xs text-muted font-mono mt-0.5">{o.orderNumber}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-semibold">{formatKes(o.totalCents)}</p>
+                    <p className="text-[10px] uppercase tracking-wide text-gold mt-0.5">{o.status.replace("_", " ")}</p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+
+      </div>
+    </div>
+  );
+}
+
+===== prisma\schema.prisma (lines 1-250) =====
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// AUTH / USERS
+// ============================================================
+
+enum UserRole {
+  CUSTOMER
+  MANAGER
+  SUPER_ADMIN
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  emailVerified DateTime?
+  name          String?
+  image         String?
+  phone         String?
+  passwordHash  String?
+  role          UserRole  @default(CUSTOMER)
+  disabled      Boolean   @default(false)
+  deletedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts       Account[]
+  sessions       Session[]
+  customer       CustomerProfile?
+  manager        ManagerProfile?
+  addresses      Address[]
+  orders         Order[]
+  reviews        Review[]
+  wishlistItems  WishlistItem[]
+  carts          Cart[]
+  returns        ReturnRequest[]
+  alterations    AlterationRequest[]
+  stockAlerts    StockNotification[]
+  auditEntries   AuditLog[]           @relation("ActorAudit")
+  statusChanges  OrderStatusHistory[] @relation("ChangedBy")
+  couponsCreated Coupon[]             @relation("CouponCreatedBy")
+
+  @@index([role])
+  @@index([deletedAt])
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  createdAt         DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model CustomerProfile {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  measurementsJson Json?
+  acceptsMarketing Boolean  @default(false)
+  loyaltyPoints    Int      @default(0)
+  referralCode     String?  @unique
+  referredByCode   String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ManagerProfile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  displayName String
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ============================================================
+// ADDRESSES / DELIVERY
+// ============================================================
+
+model Address {
+  id            String   @id @default(cuid())
+  userId        String
+  label         String?
+  fullName      String
+  phone         String
+  county        String
+  town          String
+  area          String?
+  landmark      String?
+  deliveryNotes String?
+  isDefault     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@index([userId])
+}
+
+model DeliveryZone {
+  id               String   @id @default(cuid())
+  name             String   @unique
+  counties         String[]
+  baseFeeCents     Int
+  freeAboveCents   Int?
+  estimatedDaysMin Int      @default(1)
+  estimatedDaysMax Int      @default(3)
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+// ============================================================
+// CATALOGUE
+// ============================================================
+
+model Category {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  description String?
+  imageUrl    String?
+  parentId    String?
+  position    Int      @default(0)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children Category[] @relation("CategoryTree")
+  products Product[]
+
+  @@index([parentId])
+  @@index([active])
+}
+
+model Collection {
+  id          String    @id @default(cuid())
+  slug        String    @unique
+  name        String
+  description String?
+  bannerUrl   String?
+  startsAt    DateTime?
+  endsAt      DateTime?
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  products CollectionProduct[]
+
+  @@index([active])
+}
+
+model CollectionProduct {
+  collectionId String
+  productId    String
+  position     Int    @default(0)
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  product    Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([collectionId, productId])
+  @@index([productId])
+}
+
+model Product {
+  id               String    @id @default(cuid())
+  slug             String    @unique
+  name             String
+  description      String?   @db.Text
+  categoryId       String
+  brand            String?
+  attributesJson   Json?
+  basePriceCents   Int
+  compareAtCents   Int?
+  currency         String    @default("KES")
+  active           Boolean   @default(true)
+  featured         Boolean   @default(false)
+  isDrop           Boolean   @default(false)
+  dropStartsAt     DateTime?
+  preorder         Boolean   @default(false)
+  preorderShipDate DateTime?
+  deletedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  category    Category            @relation(fields: [categoryId], references: [id])
+  images      ProductImage[]
+  variants    ProductVariant[]
+  collections CollectionProduct[]
+  reviews     Review[]
+  orderItems  OrderItem[]
+  cartItems   CartItem[]
+  wishlisted  WishlistItem[]

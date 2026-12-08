@@ -111,13 +111,9 @@ export async function getRelatedProducts(categoryId: string, excludeProductId: s
 }
 
 export async function listCategories() {
-  return unstable_cache(
-    async () => prisma.category.findMany({
-      where: { active: true },
-      orderBy: [{ position: "asc" }, { name: "asc" }],
-      select: { id: true, slug: true, name: true }
-    }),
-    ["categories-list"],
-    { revalidate: 300, tags: ["categories"] }
-  )();
+  return prisma.category.findMany({
+    where: { active: true },
+    orderBy: [{ position: "asc" }, { name: "asc" }],
+    select: { id: true, slug: true, name: true, imageUrl: true }
+  });
 }

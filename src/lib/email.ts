@@ -1,7 +1,3 @@
-/**
- * Email sending. If RESEND_API_KEY is set, sends via Resend.
- * Otherwise logs to DB (Setting table) so you can see it at /admin/outbox.
- */
 import { prisma } from "@/lib/db";
 
 type SendEmailArgs = {
@@ -9,10 +5,12 @@ type SendEmailArgs = {
   subject: string;
   html: string;
   text: string;
+  brandName?: string;
 };
 
 export async function sendEmail(args: SendEmailArgs) {
   const apiKey = process.env.RESEND_API_KEY;
+  const senderName = args.brandName || "J&R Ecommerce";
 
   if (apiKey) {
     try {
@@ -23,7 +21,7 @@ export async function sendEmail(args: SendEmailArgs) {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          from: "J&R Ecommerce <noreply@jrecommerce.ke>",
+          from: `${senderName} <onboarding@resend.dev>`,
           to: args.to,
           subject: args.subject,
           html: args.html,
@@ -34,9 +32,12 @@ export async function sendEmail(args: SendEmailArgs) {
       if (res.ok) {
         await logOutbox("email", args.to, args.subject, args.text, "sent");
         return { ok: true };
+      } else {
+        const err = await res.json();
+        console.error("Resend API Error:", err);
       }
     } catch (e) {
-      console.error("Resend error:", e);
+      console.error("Resend network error:", e);
     }
   }
 

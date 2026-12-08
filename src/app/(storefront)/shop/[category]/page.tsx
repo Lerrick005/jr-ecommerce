@@ -3,6 +3,10 @@ import { notFound } from "next/navigation";
 import { listProducts, listCategories } from "@/server/repositories/product.repo";
 import { ProductCard } from "@/components/product/ProductCard";
 import type { ProductSort } from "@/lib/product";
+import { CategorySortSelect } from "@/components/product/CategorySortSelect";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 1;
 
 const SORTS: { value: ProductSort; label: string }[] = [
   { value: "newest", label: "Newest" },
@@ -32,9 +36,8 @@ export default async function CategoryPage({
   return (
     <div className="bg-white min-h-screen pb-16">
       
-      {/* CATEGORY BANNER */}
       <div className="bg-[#F5EFE6] border-b border-line">
-        <div className="jr-container py-12 md:py-16 flex flex-col md:flex-row items-center justify-between gap-8">
+        <div className="jr-container py-20 lg:py-24 flex flex-col md:flex-row items-center justify-between gap-8">
           <div className="max-w-xl text-center md:text-left">
             <p className="text-[11px] uppercase tracking-widest text-gold font-semibold mb-2">The Collection</p>
             <h1 className="jr-heading-xl text-espresso mb-4">{current.name}</h1>
@@ -42,15 +45,13 @@ export default async function CategoryPage({
             <button className="jr-btn-primary">Shop the Collection</button>
           </div>
           <div className="w-full md:w-1/2 h-64 md:h-80 relative bg-white border border-line shadow-sm overflow-hidden rounded-sm">
-             {/* Placeholder image for the banner until real ones are uploaded */}
-            <img src={`/images/products/category-${current.slug}.svg`} alt={current.name} className="absolute inset-0 w-full h-full object-cover" />
+            <img src={current.imageUrl || `/images/products/category-${current.slug}.svg`} alt={current.name} className="absolute inset-0 w-full h-full object-cover" />
           </div>
         </div>
       </div>
 
       <div className="jr-container mt-8">
         
-        {/* FILTER & SORT BAR */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4 mb-6">
           <div className="flex items-center gap-3">
             <button className="flex items-center gap-2 border border-line px-4 py-2 text-xs font-semibold uppercase tracking-wide hover:border-espresso transition-colors">
@@ -63,19 +64,8 @@ export default async function CategoryPage({
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold uppercase tracking-wide text-espresso">Sort by:</span>
-              <form method="get" className="inline-block">
-                <select 
-                  name="sort" 
-                  defaultValue={sort}
-                  className="border border-line bg-white px-3 py-1.5 text-xs font-medium focus:border-gold focus:outline-none"
-                  onchange="this.form.submit()"
-                >
-                  {SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-                </select>
-              </form>
+              <CategorySortSelect currentSort={sort} />
             </div>
-            
-            {/* View Toggle (Grid / List) - purely visual for now */}
             <div className="hidden sm:flex border border-line">
               <button className="p-2 bg-ivory text-espresso"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></button>
               <button className="p-2 text-muted hover:text-espresso border-l border-line"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></button>
@@ -83,18 +73,16 @@ export default async function CategoryPage({
           </div>
         </div>
 
-        {/* PRODUCT GRID */}
         {result.items.length === 0 ? (
           <p className="mt-8 text-sm text-muted">No products in this category yet.</p>
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-10 sm:grid-cols-3 lg:grid-cols-4">
             {result.items.map((p) => (
               <ProductCard key={p.id} product={p as any} />
             ))}
           </div>
         )}
 
-        {/* PAGINATION */}
         {totalPages > 1 && (
           <nav className="mt-10 flex justify-center gap-2">
             {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => {
@@ -124,7 +112,6 @@ export default async function CategoryPage({
         )}
       </div>
 
-      {/* BOTTOM TRUST BAR */}
       <div className="jr-container mt-16">
         <div className="border border-line bg-[#F7F7F7] rounded-lg p-6 flex flex-wrap justify-between items-center gap-6">
           <div className="flex items-center gap-3">

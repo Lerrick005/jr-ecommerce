@@ -4,11 +4,17 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { revalidateTag } from "next/cache";
 
+// Accepts both full URLs and relative paths like /uploads/products/...
 const schema = z.object({
   name: z.string().min(1),
   description: z.string().optional(),
   basePriceCents: z.number().int().positive(),
-  imageUrl: z.string().url().optional().or(z.literal(""))
+  imageUrl: z
+    .string()
+    .refine((v) => v === "" || v.startsWith("/") || /^https?:\/\//.test(v), {
+      message: "Image must be a URL or a relative path"
+    })
+    .optional()
 });
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -20,10 +26,17 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
   const { id } = await params;
   let body: unknown;
-  try { body = await req.json(); } catch { return NextResponse.json({ error: { message: "Bad JSON" } }, { status: 400 }); }
+  try { body = await req.json(); } catch { 
+    return NextResponse.json({ error: { message: "Bad JSON" } }, { status: 400 }); 
+  }
 
   const parsed = schema.safeParse(body);
-  if (!parsed.success) return NextResponse.json({ error: { message: "Validation failed" } }, { status: 422 });
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: { message: "Validation failed", details: parsed.error.flatten() } },
+      { status: 422 }
+    );
+  }
 
   await prisma.product.update({
     where: { id },
@@ -41,7 +54,6 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     });
   }
 
-  // Bust the cache
   revalidateTag("products");
 
   return NextResponse.json({ data: { ok: true } });

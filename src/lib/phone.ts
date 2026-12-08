@@ -1,6 +1,6 @@
 /**
  * Normalise Kenyan phone numbers to E.164 +2547xxxxxxxx or +2541xxxxxxxx.
- * Accepts: "0712345678", "0112345678", "254712345678", "+254712345678",
+ * Accepts: "0712345678", "0112345678", "254111240296", "+254111240296",
  *          "712345678", "07 12 345 678" (spaces stripped).
  * Returns null on invalid input.
  */
@@ -22,7 +22,7 @@ export function isValidKenyanPhone(raw: string): boolean {
   return normaliseKenyanPhone(raw) !== null;
 }
 
-/** For display: +254712345678 -> 0712 345 678 */
+/** For display: +254111240296 -> 0712 345 678 */
 export function formatPhoneForDisplay(e164: string): string {
   const m = e164.match(/^\+254(\d)(\d{3})(\d{3})(\d{3})$/);
   if (!m) return e164;

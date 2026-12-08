@@ -7,24 +7,12 @@ import { authConfig } from "@/lib/auth.config";
 import { loginSchema } from "@/validators/auth.schema";
 import argon2 from "argon2";
 
-/**
- * Full NextAuth server instance.
- * Credentials (email + password) + Google OAuth, sharing the same User model.
- * Google is only registered if GOOGLE_CLIENT_ID is present.
- */
-const providers = [];
-
-if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
-  providers.push(
-    Google({
-      clientId: process.env.GOOGLE_CLIENT_ID,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-      allowDangerousEmailAccountLinking: false
-    })
-  );
-}
-
-providers.push(
+const providers = [
+  Google({
+    clientId: process.env.GOOGLE_CLIENT_ID!,
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
+    allowDangerousEmailAccountLinking: false
+  }),
   Credentials({
     name: "Email and Password",
     credentials: {
@@ -51,7 +39,7 @@ providers.push(
       };
     }
   })
-);
+];
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,

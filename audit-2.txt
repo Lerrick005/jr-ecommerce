@@ -1,0 +1,295 @@
+﻿
+===== src\lib\money.ts =====
+
+/**
+ * Money helpers. All money in DB is integer CENTS. Display format "KSh 3,500".
+ */
+export function formatKes(cents: number): string {
+  const shillings = Math.round(cents / 100);
+  return `KSh ${shillings.toLocaleString("en-KE")}`;
+}
+
+export function discountPercent(priceCents: number, compareAtCents: number | null | undefined): number | null {
+  if (!compareAtCents || compareAtCents <= priceCents) return null;
+  return Math.round(((compareAtCents - priceCents) / compareAtCents) * 100);
+}
+
+export type Totals = {
+  subtotalCents: number;
+  deliveryFeeCents: number;
+  discountCents: number;
+  vatCents: number;
+  totalCents: number;
+};
+
+/**
+ * Compute order totals. Prices are treated as VAT-inclusive by default
+ * (config.pricesIncludeVat), so VAT is extracted, not added.
+ */
+export function computeTotals(args: {
+  subtotalCents: number;
+  deliveryFeeCents: number;
+  discountCents?: number;
+  vatPercent: number;
+  pricesIncludeVat: boolean;
+}): Totals {
+  const discountCents = Math.max(0, args.discountCents ?? 0);
+  const netSubtotal = Math.max(0, args.subtotalCents - discountCents);
+  const deliveryFeeCents = Math.max(0, args.deliveryFeeCents);
+
+  let vatCents = 0;
+  let totalCents = 0;
+
+  if (args.pricesIncludeVat) {
+    // VAT portion of (netSubtotal + delivery)
+    const gross = netSubtotal + deliveryFeeCents;
+    vatCents = Math.round((gross * args.vatPercent) / (100 + args.vatPercent));
+    totalCents = gross;
+  } else {
+    vatCents = Math.round(((netSubtotal + deliveryFeeCents) * args.vatPercent) / 100);
+    totalCents = netSubtotal + deliveryFeeCents + vatCents;
+  }
+
+  return {
+    subtotalCents: args.subtotalCents,
+    deliveryFeeCents,
+    discountCents,
+    vatCents,
+    totalCents
+  };
+}
+
+===== src\server\services\stock.service.ts =====
+
+import { prisma } from "@/lib/db";
+
+/**
+ * Reserve stock for a set of items. Uses UPDATE ... WHERE stock >= qty
+ * so two buyers cannot reserve the last unit simultaneously.
+ * Returns { ok: true } or { ok: false, failedVariantId }.
+ */
+export async function reserveStock(
+  items: Array<{ variantId: string; quantity: number }>
+): Promise<{ ok: true } | { ok: false; failedVariantId: string }> {
+  return prisma.$transaction(async (tx) => {
+    for (const item of items) {
+      // Lock the row and read current stock inside the tx
+      const rows = await tx.$queryRaw<Array<{ id: string; stock: number; reserved: number }>>`
+        SELECT id, stock, reserved FROM "ProductVariant" WHERE id = ${item.variantId} FOR UPDATE
+      `;
+      const row = rows[0];
+      if (!row) return { ok: false as const, failedVariantId: item.variantId };
+      const available = row.stock - row.reserved;
+      if (available < item.quantity) {
+        return { ok: false as const, failedVariantId: item.variantId };
+      }
+      await tx.productVariant.update({
+        where: { id: item.variantId },
+        data: { reserved: { increment: item.quantity } }
+      });
+    }
+    return { ok: true as const };
+  });
+}
+
+/** Called from M-Pesa success callback: convert reserved -> decrement stock. */
+export async function commitReservedStock(
+  items: Array<{ variantId: string; quantity: number }>
+): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    for (const item of items) {
+      await tx.productVariant.update({
+        where: { id: item.variantId },
+        data: {
+          stock: { decrement: item.quantity },
+          reserved: { decrement: item.quantity }
+        }
+      });
+    }
+  });
+}
+
+/** Release reserved stock back to available (on failure/timeout). */
+export async function releaseReservedStock(
+  items: Array<{ variantId: string; quantity: number }>
+): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    for (const item of items) {
+      await tx.productVariant.update({
+        where: { id: item.variantId },
+        data: { reserved: { decrement: item.quantity } }
+      });
+    }
+  });
+}
+
+===== src\lib\auth.ts =====
+
+import NextAuth from "next-auth";
+import Google from "next-auth/providers/google";
+import Credentials from "next-auth/providers/credentials";
+import { PrismaAdapter } from "@auth/prisma-adapter";
+import { prisma } from "@/lib/db";
+import { authConfig } from "@/lib/auth.config";
+import { loginSchema } from "@/validators/auth.schema";
+import argon2 from "argon2";
+
+/**
+ * Full NextAuth server instance.
+ * Credentials (email + password) + Google OAuth, sharing the same User model.
+ * Google is only registered if GOOGLE_CLIENT_ID is present.
+ */
+const providers = [];
+
+if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+  providers.push(
+    Google({
+      clientId: process.env.GOOGLE_CLIENT_ID,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+      allowDangerousEmailAccountLinking: false
+    })
+  );
+}
+
+providers.push(
+  Credentials({
+    name: "Email and Password",
+    credentials: {
+      email: { label: "Email", type: "email" },
+      password: { label: "Password", type: "password" }
+    },
+    async authorize(raw) {
+      const parsed = loginSchema.safeParse(raw);
+      if (!parsed.success) return null;
+      const { email, password } = parsed.data;
+
+      const user = await prisma.user.findUnique({ where: { email } });
+      if (!user || !user.passwordHash || user.disabled || user.deletedAt) return null;
+
+      const ok = await argon2.verify(user.passwordHash, password);
+      if (!ok) return null;
+
+      return {
+        id: user.id,
+        email: user.email,
+        name: user.name ?? null,
+        image: user.image ?? null,
+        role: user.role
+      };
+    }
+  })
+);
+
+export const { handlers, auth, signIn, signOut } = NextAuth({
+  ...authConfig,
+  adapter: PrismaAdapter(prisma),
+  providers,
+  events: {
+    async linkAccount({ user }) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { emailVerified: new Date() }
+      });
+    }
+  }
+});
+
+===== src\lib\mpesa.ts =====
+
+/**
+ * M-Pesa Daraja client. If MPESA_CONSUMER_KEY is empty, runs in MOCK mode Ã¢â‚¬"
+ * the initiate endpoint will simulate a successful callback after 2s.
+ */
+
+export type StkPushResult =
+  | { ok: true; mode: "live"; checkoutRequestId: string; merchantRequestId: string; customerMessage: string }
+  | { ok: true; mode: "mock"; checkoutRequestId: string; merchantRequestId: string; customerMessage: string }
+  | { ok: false; error: string };
+
+export function isMpesaConfigured(): boolean {
+  return !!(process.env.MPESA_CONSUMER_KEY && process.env.MPESA_CONSUMER_SECRET && process.env.MPESA_SHORTCODE && process.env.MPESA_PASSKEY);
+}
+
+function darajaBase(): string {
+  return process.env.MPESA_ENV === "production"
+    ? "https://api.safaricom.co.ke"
+    : "https://sandbox.safaricom.co.ke";
+}
+
+async function getAccessToken(): Promise<string | null> {
+  const key = process.env.MPESA_CONSUMER_KEY!;
+  const secret = process.env.MPESA_CONSUMER_SECRET!;
+  const auth = Buffer.from(`${key}:${secret}`).toString("base64");
+  const res = await fetch(`${darajaBase()}/oauth/v1/generate?grant_type=client_credentials`, {
+    headers: { Authorization: `Basic ${auth}` }
+  });
+  if (!res.ok) return null;
+  const json = await res.json();
+  return json?.access_token ?? null;
+}
+
+function stkTimestamp(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+export async function initiateStkPush(args: {
+  phoneE164: string;
+  amountCents: number;
+  accountReference: string;
+  description: string;
+}): Promise<StkPushResult> {
+  if (!isMpesaConfigured()) {
+    // Mock mode
+    const checkoutRequestId = `MOCK-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    return {
+      ok: true,
+      mode: "mock",
+      checkoutRequestId,
+      merchantRequestId: "MOCK-MERCHANT",
+      customerMessage: "Mock payment prompt sent to your phone"
+    };
+  }
+
+  const token = await getAccessToken();
+  if (!token) return { ok: false, error: "Failed to authenticate with Daraja" };
+
+  const shortcode = process.env.MPESA_SHORTCODE!;
+  const passkey = process.env.MPESA_PASSKEY!;
+  const timestamp = stkTimestamp();
+  const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString("base64");
+
+  const body = {
+    BusinessShortCode: shortcode,
+    Password: password,
+    Timestamp: timestamp,
+    TransactionType: "CustomerPayBillOnline",
+    Amount: Math.max(1, Math.round(args.amountCents / 100)),
+    PartyA: args.phoneE164.replace("+", ""),
+    PartyB: shortcode,
+    PhoneNumber: args.phoneE164.replace("+", ""),
+    CallBackURL: process.env.MPESA_CALLBACK_URL!,
+    AccountReference: args.accountReference.slice(0, 12),
+    TransactionDesc: args.description.slice(0, 13)
+  };
+
+  const res = await fetch(`${darajaBase()}/mpesa/stkpush/v1/processrequest`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json?.CheckoutRequestID) {
+    return { ok: false, error: json?.errorMessage ?? "STK push failed" };
+  }
+
+  return {
+    ok: true,
+    mode: "live",
+    checkoutRequestId: json.CheckoutRequestID,
+    merchantRequestId: json.MerchantRequestID,
+    customerMessage: json.CustomerMessage ?? "Prompt sent to your phone"
+  };
+}

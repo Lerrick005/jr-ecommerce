@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/db";
+﻿import { prisma } from "@/lib/db";
 import { initiateStkPush, isMpesaConfigured } from "@/lib/mpesa";
 import { commitReservedStock, releaseReservedStock } from "@/server/services/stock.service";
 import { notifyOrderPlaced } from "@/server/services/notification.service";
@@ -36,7 +36,7 @@ export async function initiatePayment(args: { orderId: string; phoneE164: string
       amountCents: order.totalCents,
       currency: order.currency,
       providerRef: result.checkoutRequestId,
-      providerPayloadJson: { mode: result.mode, merchantRequestId: result.merchantRequestId }
+      providerPayloadJson: { mode: result.mode, merchantRequestId: result.merchantRequestId, phoneE164: args.phoneE164 }
     }
   });
 
@@ -97,7 +97,7 @@ export async function markPaymentSucceeded(args: {
     if (cart) await prisma.cartItem.deleteMany({ where: { cartId: cart.id } });
   }
 
-  // Notify customer (fire-and-forget â€" doesn't block response)
+  // Notify customer (fire-and-forget Ã¢â‚¬" doesn't block response)
   notifyOrderPlaced({
     orderNumber: order.orderNumber,
     customerEmail: order.customerEmail,

@@ -66,7 +66,7 @@ export function CartLineRow({ line }: { line: CartLine }) {
               disabled={busy || line.quantity <= 1}
               className="px-2 py-1 text-sm disabled:opacity-40"
             >
-              âˆ'
+              -
             </button>
             <span className="min-w-8 text-center text-xs">{line.quantity}</span>
             <button

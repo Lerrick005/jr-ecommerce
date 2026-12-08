@@ -1,6 +1,6 @@
-import { defineConfig, globalIgnores } from "@eslint/config-helpers";
-import nextVitals from "eslint-config-next/core-web-vitals";
-import nextTs from "eslint-config-next/typescript";
+﻿import { defineConfig, globalIgnores } from "@eslint/config-helpers";
+import nextVitals from "eslint-config-next/core-web-vitals.js";
+import nextTs from "eslint-config-next/typescript.js";
 
 const eslintConfig = defineConfig([
   ...nextVitals,

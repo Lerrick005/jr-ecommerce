@@ -8,7 +8,7 @@
   html { -webkit-text-size-adjust: 100%; text-rendering: optimizeLegibility; scroll-behavior: smooth; }
   body {
     @apply bg-ivory text-espresso font-sans antialiased;
-    letter-spacing: var(--jr-tracking-editorial);
+
   }
   h1, h2, h3, h4 { @apply font-display font-normal; }
   ::selection { background: var(--jr-gold); color: var(--jr-surface); }
@@ -31,4 +31,39 @@
   .jr-btn-outline:hover { @apply bg-espresso text-surface; }
   .jr-link { @apply underline underline-offset-4 decoration-[color:var(--jr-line)] transition-colors; }
   .jr-link:hover { text-decoration-color: var(--jr-gold); }
+}
+@layer utilities {
+  @keyframes jr-slide-in {
+    from { opacity: 0; transform: translateX(-80px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes jr-ken-burns {
+    from { transform: scale(1); }
+    to   { transform: scale(1.08); }
+  }
+  .animate-slide-in  { animation: jr-slide-in  1100ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .animate-ken-burns { animation: jr-ken-burns 8000ms ease-out both; }
+  @media (prefers-reduced-motion: reduce) {
+    .animate-slide-in, .animate-ken-burns { animation: none !important; }
+  }
+}
+@keyframes jr-marquee {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-50%); }
+}
+.animate-marquee { animation: jr-marquee 40s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .animate-marquee { animation: none !important; } }
+/* Mobile App-Like Swiping */
+.scrollbar-hide::-webkit-scrollbar {
+    display: none;
+}
+.scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}
+.snap-x {
+    scroll-snap-type: x mandatory;
+}
+.snap-start {
+    scroll-snap-align: start;
 }

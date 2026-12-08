@@ -31,9 +31,10 @@ async function getAccessToken(): Promise<string | null> {
 }
 
 function stkTimestamp(): string {
-  const d = new Date();
+  // Force East Africa Time (UTC+3) to match Safaricom's clock
+  const eat = new Date(Date.now() + 3 * 60 * 60 * 1000);
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  return `${eat.getUTCFullYear()}${pad(eat.getUTCMonth() + 1)}${pad(eat.getUTCDate())}${pad(eat.getUTCHours())}${pad(eat.getUTCMinutes())}${pad(eat.getUTCSeconds())}`;
 }
 
 export async function initiateStkPush(args: {
@@ -43,7 +44,6 @@ export async function initiateStkPush(args: {
   description: string;
 }): Promise<StkPushResult> {
   if (!isMpesaConfigured()) {
-    // Mock mode
     const checkoutRequestId = `MOCK-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     return {
       ok: true,
@@ -57,8 +57,10 @@ export async function initiateStkPush(args: {
   const token = await getAccessToken();
   if (!token) return { ok: false, error: "Failed to authenticate with Daraja" };
 
-  const shortcode = process.env.MPESA_SHORTCODE!;
-  const passkey = process.env.MPESA_PASSKEY!;
+  const shortcode = String(process.env.MPESA_SHORTCODE);
+  const passkey = String(process.env.MPESA_PASSKEY);
+
+  // CRITICAL: Generate timestamp ONCE and use the same variable for both Password and body
   const timestamp = stkTimestamp();
   const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString("base64");
 
@@ -84,6 +86,7 @@ export async function initiateStkPush(args: {
 
   const json = await res.json().catch(() => null);
   if (!res.ok || !json?.CheckoutRequestID) {
+    console.error("❌ SAFARICOM ERROR DETAILS:", JSON.stringify(json, null, 2));
     return { ok: false, error: json?.errorMessage ?? "STK push failed" };
   }
 

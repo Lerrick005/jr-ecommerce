@@ -24,7 +24,6 @@ export function AddToBagButton({ variants }: { variants: Variant[] }) {
   const selected = variants.find(
     (v) => (colour === null || v.colour === colour) && (size === null || v.size === size)
   );
-
   const anyStock = variants.some((v) => v.stock > 0);
 
   async function add() {
@@ -41,26 +40,30 @@ export function AddToBagButton({ variants }: { variants: Variant[] }) {
       toast.error(json?.error?.message ?? "Could not add to bag");
       return;
     }
-    toast.success("Added to bag", {
-      description: `${colour ?? "Default"} Â· ${size ?? "One size"}`
-    });
+    const parts = [colour, size].filter(Boolean).join(" \u00b7 ");
+    toast.success("Added to bag", { description: parts || undefined });
     router.refresh();
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {colours.length > 0 && (
         <div>
-          <p className="jr-eyebrow mb-2">Colour</p>
+          <p className="jr-eyebrow mb-3 text-espresso">
+            Colour{colour ? ` \u2014 ${colour}` : ""}
+          </p>
           <div className="flex flex-wrap gap-2">
             {colours.map((c) => (
               <button
                 key={c}
                 type="button"
                 onClick={() => setColour(c)}
+                aria-pressed={c === colour}
                 className={
-                  "border px-3 py-1 text-xs " +
-                  (c === colour ? "border-espresso bg-espresso text-ivory" : "border-line text-espresso")
+                  "border px-4 py-2 text-[12px] uppercase tracking-[0.15em] transition-colors " +
+                  (c === colour
+                    ? "border-espresso bg-espresso text-ivory"
+                    : "border-line text-espresso hover:border-espresso")
                 }
               >
                 {c}
@@ -72,7 +75,9 @@ export function AddToBagButton({ variants }: { variants: Variant[] }) {
 
       {sizes.length > 0 && (
         <div>
-          <p className="jr-eyebrow mb-2">Size</p>
+          <p className="jr-eyebrow mb-3 text-espresso">
+            Size{size ? ` \u2014 ${size}` : ""}
+          </p>
           <div className="flex flex-wrap gap-2">
             {sizes.map((s) => {
               const v = variants.find(
@@ -85,10 +90,11 @@ export function AddToBagButton({ variants }: { variants: Variant[] }) {
                   type="button"
                   onClick={() => setSize(s)}
                   disabled={!available}
+                  aria-pressed={s === size}
                   className={
-                    "border px-3 py-1 text-xs " +
+                    "border px-4 py-2 text-[12px] uppercase tracking-[0.15em] transition-colors " +
                     (!available
-                      ? "border-line text-muted line-through cursor-not-allowed"
+                      ? "border-line text-muted line-through cursor-not-allowed opacity-50"
                       : s === size
                       ? "border-espresso bg-espresso text-ivory"
                       : "border-line text-espresso hover:border-espresso")
@@ -106,9 +112,9 @@ export function AddToBagButton({ variants }: { variants: Variant[] }) {
         type="button"
         onClick={add}
         disabled={busy || !selected || selected.stock === 0 || !anyStock}
-        className="jr-btn-primary w-full disabled:cursor-not-allowed disabled:opacity-40"
+        className="w-full bg-espresso text-ivory py-4 text-[12px] uppercase tracking-[0.15em] hover:bg-gold transition-colors disabled:cursor-not-allowed disabled:opacity-40"
       >
-        {busy ? "Adding..." : selected?.stock === 0 || !anyStock ? "Sold out" : "Add to bag"}
+        {busy ? "Adding\u2026" : selected?.stock === 0 || !anyStock ? "Sold out" : "Add to bag"}
       </button>
     </div>
   );

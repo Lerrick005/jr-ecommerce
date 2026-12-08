@@ -63,21 +63,21 @@ export function AdminProductCreateForm({ categories }: { categories: any[] }) {
     <form onSubmit={save} className="max-w-xl space-y-4">
       <div>
         <label className="jr-eyebrow block mb-1">Name</label>
-        <input required value={name} onChange={e => setName(e.target.value)} className="w-full border border-line px-3 py-2 text-sm" />
+        <input required value={name} onChange={e => setName(e.target.value)} className="w-full bg-transparent border-b border-espresso/30 px-0 py-3 text-sm text-espresso focus:ring-0 focus:border-espresso transition-colors" />
       </div>
       <div>
         <label className="jr-eyebrow block mb-1">Category</label>
-        <select value={categoryId} onChange={e => setCategoryId(e.target.value)} className="w-full border border-line px-3 py-2 text-sm">
+        <select value={categoryId} onChange={e => setCategoryId(e.target.value)} className="w-full bg-transparent border-b border-espresso/30 px-0 py-3 text-sm text-espresso focus:ring-0 focus:border-espresso transition-colors">
           {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       </div>
       <div>
         <label className="jr-eyebrow block mb-1">Price (KES)</label>
-        <input required type="number" step="0.01" value={priceKes} onChange={e => setPriceKes(e.target.value)} className="w-full border border-line px-3 py-2 text-sm" />
+        <input required type="number" step="0.01" value={priceKes} onChange={e => setPriceKes(e.target.value)} className="w-full bg-transparent border-b border-espresso/30 px-0 py-3 text-sm text-espresso focus:ring-0 focus:border-espresso transition-colors" />
       </div>
       <div>
         <label className="jr-eyebrow block mb-1">Description</label>
-        <textarea rows={4} value={desc} onChange={e => setDesc(e.target.value)} className="w-full border border-line px-3 py-2 text-sm" />
+        <textarea rows={4} value={desc} onChange={e => setDesc(e.target.value)} className="w-full bg-transparent border-b border-espresso/30 px-0 py-3 text-sm text-espresso focus:ring-0 focus:border-espresso transition-colors" />
       </div>
 
       <div>
@@ -101,7 +101,7 @@ export function AdminProductCreateForm({ categories }: { categories: any[] }) {
       </div>
 
       <div className="pt-4 flex items-center gap-4">
-        <button type="submit" disabled={busy || uploading} className="jr-btn-primary disabled:opacity-50">
+        <button type="submit" disabled={busy || uploading} className="bg-espresso text-ivory px-8 py-4 text-[12px] uppercase tracking-[0.15em] hover:bg-gold transition-colors disabled:opacity-50">
           {busy ? "Saving..." : "Create product"}
         </button>
         {msg && <span className="text-sm text-sale">{msg}</span>}

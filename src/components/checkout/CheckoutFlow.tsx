@@ -49,7 +49,6 @@ export function CheckoutFlow({ zones, defaultEmail, defaultName }: Props) {
     setBusy(true);
     setError(null);
 
-    // 1. Create order
     const orderRes = await fetch("/api/v1/checkout", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -70,7 +69,6 @@ export function CheckoutFlow({ zones, defaultEmail, defaultName }: Props) {
     }
     const orderNumber = orderJson.data.orderNumber;
 
-    // 2. Initiate M-Pesa
     const initRes = await fetch("/api/v1/payments/mpesa/initiate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -83,7 +81,6 @@ export function CheckoutFlow({ zones, defaultEmail, defaultName }: Props) {
       return;
     }
 
-    // 3. Mock mode: simulate callback after 2s, then go to success
     if (initJson.data.mode === "mock") {
       setTimeout(async () => {
         await fetch("/api/v1/payments/mpesa/callback", {
@@ -96,7 +93,6 @@ export function CheckoutFlow({ zones, defaultEmail, defaultName }: Props) {
       return;
     }
 
-    // Live mode: go to "waiting for phone" state
     router.push(`/checkout/success?order=${orderNumber}&pending=1`);
   }
 
@@ -108,106 +104,142 @@ export function CheckoutFlow({ zones, defaultEmail, defaultName }: Props) {
   });
 
   return (
-    <div className="jr-container py-8">
-      <h1 className="jr-heading-lg">Checkout</h1>
-      <p className="mt-1 text-sm text-muted">Step {step} of 3</p>
-
-      <div className="mt-6 grid gap-8 md:grid-cols-3">
-        <div className="md:col-span-2">
-          {step === 1 && (
-            <section className="space-y-4">
-              <h2 className="jr-heading-lg">Contact & delivery</h2>
-              <div>
-                <label className="jr-eyebrow mb-1 block">Email</label>
-                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required className="w-full border border-line bg-surface px-3 py-2 text-sm focus:border-gold focus:outline-none" />
-              </div>
-              <div>
-                <label className="jr-eyebrow mb-1 block">Full name</label>
-                <input value={fullName} onChange={(e) => setFullName(e.target.value)} required className="w-full border border-line bg-surface px-3 py-2 text-sm focus:border-gold focus:outline-none" />
-              </div>
-              <div>
-                <label className="jr-eyebrow mb-1 block">Phone (+254...)</label>
-                <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+254712345678" required className="w-full border border-line bg-surface px-3 py-2 text-sm focus:border-gold focus:outline-none" />
-              </div>
-              <div>
-                <label className="jr-eyebrow mb-1 block">County</label>
-                <select value={county} onChange={(e) => setCounty(e.target.value)} className="w-full border border-line bg-surface px-3 py-2 text-sm focus:border-gold focus:outline-none">
-                  {COUNTIES.map((c) => <option key={c}>{c}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="jr-eyebrow mb-1 block">Town / area</label>
-                <input value={town} onChange={(e) => setTown(e.target.value)} required className="w-full border border-line bg-surface px-3 py-2 text-sm focus:border-gold focus:outline-none" />
-              </div>
-              <div>
-                <label className="jr-eyebrow mb-1 block">Specific area (optional)</label>
-                <input value={area} onChange={(e) => setArea(e.target.value)} className="w-full border border-line bg-surface px-3 py-2 text-sm focus:border-gold focus:outline-none" />
-              </div>
-              <div>
-                <label className="jr-eyebrow mb-1 block">Landmark (optional)</label>
-                <input value={landmark} onChange={(e) => setLandmark(e.target.value)} className="w-full border border-line bg-surface px-3 py-2 text-sm focus:border-gold focus:outline-none" />
-              </div>
-              <div>
-                <label className="jr-eyebrow mb-1 block">Delivery notes (optional)</label>
-                <input value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full border border-line bg-surface px-3 py-2 text-sm focus:border-gold focus:outline-none" />
-              </div>
-              <button type="button" onClick={() => setStep(2)} disabled={!email || !fullName || !phone || !town} className="jr-btn-primary w-full disabled:opacity-50">Continue</button>
-            </section>
-          )}
-
-          {step === 2 && (
-            <section className="space-y-3">
-              <h2 className="jr-heading-lg">Delivery method</h2>
-              {zones.map((z) => (
-                <label key={z.id} className={"flex items-start gap-3 border p-3 cursor-pointer " + (z.id === zoneId ? "border-espresso bg-surface" : "border-line")}>
-                  <input type="radio" name="zone" checked={z.id === zoneId} onChange={() => setZoneId(z.id)} className="mt-1" />
-                  <div>
-                    <p className="text-sm font-medium">{z.name}</p>
-                    <p className="text-xs text-muted">
-                      {z.counties.includes("*") ? "Countrywide" : z.counties.join(", ")} Â· {z.estimatedDaysMin}â€"{z.estimatedDaysMax} days
-                    </p>
-                    <p className="text-sm font-semibold">{formatKes(z.baseFeeCents)}</p>
-                  </div>
-                </label>
-              ))}
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setStep(1)} className="jr-btn-outline">Back</button>
-                <button type="button" onClick={() => setStep(3)} className="jr-btn-primary flex-1">Continue</button>
-              </div>
-            </section>
-          )}
-
-          {step === 3 && (
-            <section className="space-y-3">
-              <h2 className="jr-heading-lg">Payment</h2>
-              <div className="border border-line bg-surface p-4">
-                <p className="jr-eyebrow mb-1">M-Pesa</p>
-                <p className="text-xs text-muted mb-3">Enter the M-Pesa number to receive the STK Push prompt.</p>
-                <input
-                  value={mpesaPhone}
-                  onChange={(e) => setMpesaPhone(e.target.value)}
-                  placeholder="+254712345678"
-                  className="w-full border border-line bg-ivory px-3 py-2 text-sm focus:border-gold focus:outline-none"
-                />
-              </div>
-              {error && <p className="text-sm text-sale">{error}</p>}
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setStep(2)} className="jr-btn-outline">Back</button>
-                <button type="button" onClick={submitPayment} disabled={busy || !mpesaPhone} className="jr-btn-primary flex-1 disabled:opacity-50">
-                  {busy ? "Processing..." : "Place order & pay"}
-                </button>
-              </div>
-            </section>
-          )}
+    <div className="bg-ivory min-h-screen">
+      <div className="jr-container py-12 lg:py-20">
+        <div className="mb-10 text-center">
+          <p className="jr-eyebrow text-gold">Secure Checkout</p>
+          <h1 className="jr-heading-lg mt-2">Complete your order</h1>
+          <p className="mt-3 text-sm text-muted">Step {step} of 3</p>
         </div>
 
-        <aside className="border border-line bg-surface p-4 h-fit">
-          <p className="jr-eyebrow">Summary</p>
-          <div className="mt-3 space-y-1 text-sm">
-            <div className="flex justify-between"><span className="text-muted">Items</span><span>(see cart)</span></div>
-            <div className="flex justify-between"><span className="text-muted">Delivery</span><span>{formatKes(totals.deliveryFeeCents)}</span></div>
+        <div className="grid gap-12 lg:gap-20 md:grid-cols-12">
+          <div className="md:col-span-7 lg:col-span-8">
+
+            {step === 1 && (
+              <section className="space-y-6">
+                <h2 className="text-xl font-display text-espresso border-b border-line pb-4">1. Contact & Delivery</h2>
+                
+                <div className="grid gap-6 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <label className="jr-eyebrow text-muted mb-2 block">Email address</label>
+                    <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required className="w-full bg-transparent border-0 border-b border-espresso/30 px-0 py-3 text-sm text-espresso focus:ring-0 focus:border-espresso transition-colors" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="jr-eyebrow text-muted mb-2 block">Full name</label>
+                    <input value={fullName} onChange={(e) => setFullName(e.target.value)} required className="w-full bg-transparent border-0 border-b border-espresso/30 px-0 py-3 text-sm text-espresso focus:ring-0 focus:border-espresso transition-colors" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="jr-eyebrow text-muted mb-2 block">Phone number</label>
+                    <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="07XX XXX XXX" required className="w-full bg-transparent border-0 border-b border-espresso/30 px-0 py-3 text-sm text-espresso focus:ring-0 focus:border-espresso transition-colors placeholder:text-muted/50" />
+                  </div>
+                  <div>
+                    <label className="jr-eyebrow text-muted mb-2 block">County</label>
+                    <select value={county} onChange={(e) => setCounty(e.target.value)} className="w-full bg-transparent border-0 border-b border-espresso/30 px-0 py-3 text-sm text-espresso focus:ring-0 focus:border-espresso transition-colors">
+                      {COUNTIES.map((c) => <option key={c}>{c}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="jr-eyebrow text-muted mb-2 block">Town / Area</label>
+                    <input value={town} onChange={(e) => setTown(e.target.value)} required className="w-full bg-transparent border-0 border-b border-espresso/30 px-0 py-3 text-sm text-espresso focus:ring-0 focus:border-espresso transition-colors" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="jr-eyebrow text-muted mb-2 block">Landmark (Optional)</label>
+                    <input value={landmark} onChange={(e) => setLandmark(e.target.value)} className="w-full bg-transparent border-0 border-b border-espresso/30 px-0 py-3 text-sm text-espresso focus:ring-0 focus:border-espresso transition-colors" />
+                  </div>
+                </div>
+
+                <div className="pt-6">
+                  <button type="button" onClick={() => setStep(2)} disabled={!email || !fullName || !phone || !town} className="w-full bg-espresso text-ivory py-4 text-[12px] uppercase tracking-[0.15em] hover:bg-gold transition-colors disabled:opacity-50">
+                    Continue to Delivery
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {step === 2 && (
+              <section className="space-y-6">
+                <h2 className="text-xl font-display text-espresso border-b border-line pb-4">2. Delivery Method</h2>
+                <div className="space-y-3">
+                  {zones.map((z) => (
+                    <label key={z.id} className={"flex items-start gap-4 border p-4 cursor-pointer transition-colors " + (z.id === zoneId ? "border-espresso bg-[#F0ECE4]" : "border-line hover:border-espresso/50")}>
+                      <input type="radio" name="zone" checked={z.id === zoneId} onChange={() => setZoneId(z.id)} className="mt-1 accent-espresso" />
+                      <div className="flex-1">
+                        <div className="flex justify-between items-center">
+                          <p className="text-sm font-medium text-espresso">{z.name}</p>
+                          <p className="text-sm tabular-nums text-espresso">{formatKes(z.baseFeeCents)}</p>
+                        </div>
+                        <p className="mt-1 text-xs text-muted">
+                          {z.counties.includes("*") ? "Countrywide" : z.counties.join(", ")} • {z.estimatedDaysMin}-{z.estimatedDaysMax} days
+                        </p>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+                <div className="flex gap-4 pt-4">
+                  <button type="button" onClick={() => setStep(1)} className="px-6 py-4 text-[12px] uppercase tracking-[0.15em] border border-line text-espresso hover:border-espresso transition-colors">Back</button>
+                  <button type="button" onClick={() => setStep(3)} className="flex-1 bg-espresso text-ivory py-4 text-[12px] uppercase tracking-[0.15em] hover:bg-gold transition-colors">Continue to Payment</button>
+                </div>
+              </section>
+            )}
+
+            {step === 3 && (
+              <section className="space-y-6">
+                <h2 className="text-xl font-display text-espresso border-b border-line pb-4">3. Payment</h2>
+                <div className="bg-[#F0ECE4] p-6 border border-line">
+                  <p className="jr-eyebrow text-espresso mb-2">M-Pesa Express</p>
+                  <p className="text-sm text-muted mb-6">Enter your M-Pesa number. We will send an STK push to your phone to complete the payment securely.</p>
+                  <label className="jr-eyebrow text-muted mb-2 block">M-Pesa Number</label>
+                  <input
+                    value={mpesaPhone}
+                    onChange={(e) => setMpesaPhone(e.target.value)}
+                    placeholder="07XX XXX XXX"
+                    className="w-full bg-ivory border border-line px-4 py-3 text-sm text-espresso focus:border-espresso focus:outline-none transition-colors"
+                  />
+                </div>
+                {error && <p className="text-sm text-sale bg-sale/10 p-3 border border-sale/20">{error}</p>}
+                <div className="flex gap-4 pt-4">
+                  <button type="button" onClick={() => setStep(2)} className="px-6 py-4 text-[12px] uppercase tracking-[0.15em] border border-line text-espresso hover:border-espresso transition-colors">Back</button>
+                  <button type="button" onClick={submitPayment} disabled={busy || !mpesaPhone} className="flex-1 bg-espresso text-ivory py-4 text-[12px] uppercase tracking-[0.15em] hover:bg-gold transition-colors disabled:opacity-50 flex items-center justify-center gap-2">
+                    {busy ? "Processing..." : `Pay ${formatKes(totals.deliveryFeeCents)} & Place Order`}
+                  </button>
+                </div>
+              </section>
+            )}
+
           </div>
-        </aside>
+
+          <aside className="md:col-span-5 lg:col-span-4 h-fit">
+            <div className="bg-surface p-6 sm:p-8 border border-line">
+              <h3 className="font-display text-xl text-espresso mb-6">Order Summary</h3>
+              <div className="space-y-4 text-sm border-b border-line pb-6 mb-6">
+                <div className="flex justify-between">
+                  <span className="text-muted">Items</span>
+                  <span className="text-espresso">Calculated in cart</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted">Delivery</span>
+                  <span className="text-espresso tabular-nums">{formatKes(totals.deliveryFeeCents)}</span>
+                </div>
+              </div>
+              <div className="flex justify-between items-baseline mb-6">
+                <span className="text-sm font-medium text-espresso">Total to pay now</span>
+                <span className="font-display text-xl text-espresso tabular-nums">{formatKes(totals.deliveryFeeCents)}</span>
+              </div>
+
+              <div className="space-y-3 pt-6 border-t border-line text-[11px] uppercase tracking-[0.1em] text-muted">
+                <p className="flex items-center gap-2">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+                  Secure Guest Checkout
+                </p>
+                <p className="flex items-center gap-2">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>
+                  7-Day Returns
+                </p>
+              </div>
+            </div>
+          </aside>
+
+        </div>
       </div>
     </div>
   );

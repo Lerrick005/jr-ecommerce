@@ -87,7 +87,7 @@ export default function RegisterPage() {
         </div>
         <div>
           <label className="jr-eyebrow mb-1 block" htmlFor="phone">Phone (+254...)</label>
-          <input id="phone" required placeholder="+254712345678" value={form.phone} onChange={(e) => set("phone", e.target.value)} className="w-full border border-line bg-surface px-3 py-2 text-sm focus:border-gold focus:outline-none" />
+          <input id="phone" required placeholder="+254111240296" value={form.phone} onChange={(e) => set("phone", e.target.value)} className="w-full border border-line bg-surface px-3 py-2 text-sm focus:border-gold focus:outline-none" />
         </div>
         <div>
           <label className="jr-eyebrow mb-1 block" htmlFor="password">Password (min 10 chars)</label>

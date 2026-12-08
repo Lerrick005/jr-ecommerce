@@ -6,18 +6,17 @@ export function CategoryTile({ slug, name }: { slug: string; name: string }) {
 
   return (
     <Link href={`/shop/${slug}`} className="group block">
-      <div className="relative aspect-[3/4] overflow-hidden bg-line border border-line rounded-sm">
+      <div className="relative aspect-portrait overflow-hidden bg-[#F0ECE4]">
         <Image
           src={imageUrl}
           alt={name}
           fill
           sizes="(max-width: 640px) 33vw, (max-width: 1024px) 20vw, 15vw"
-          className="object-cover transition-transform duration-700 group-hover:scale-105"
+          className="object-contain p-2 transition-transform duration-700 ease-out group-hover:scale-[1.03]"
           unoptimized
         />
-        <div className="absolute inset-0 bg-black/5 transition-opacity group-hover:opacity-0"></div>
       </div>
-      <p className="mt-3 text-center text-[11px] sm:text-xs uppercase tracking-wide font-semibold text-espresso group-hover:text-gold transition-colors">
+      <p className="mt-4 text-center text-[12px] uppercase tracking-[0.15em] text-espresso transition-colors group-hover:text-gold">
         {name}
       </p>
     </Link>

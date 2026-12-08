@@ -658,3 +658,13 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([createdAt])
 }
+model StoreSettings {
+  id             String   @id @default("1")
+  brandName      String   @default("J&R Ecommerce")
+  whatsappNumber String   @default("")
+  supportEmail   String   @default("hello@jrecommerce.co.ke")
+  supportPhone   String   @default("+254 700 000 000")
+  address        String   @default("Nairobi, Kenya")
+  announcement   String   @default("Complimentary delivery over KSh 5,000 | M-Pesa | Card | Cash on delivery")
+  updatedAt      DateTime @updatedAt
+}
